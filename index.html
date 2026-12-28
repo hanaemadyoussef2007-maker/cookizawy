@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>لعبة القفز - COOKIZAWY</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    body {
+      background-color: #ffd1e8;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      min-height: 100dvh;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      overflow: hidden;
+      touch-action: none;
+    }
+    #game-container {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      height: 100vh;
+      height: 100dvh;
+      max-height: 750px;
+      background: linear-gradient(180deg, #ffe6f2 0%, #ffb8dc 100%);
+      box-shadow: 0 10px 30px rgba(216, 27, 96, 0.25);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    @media (max-width: 450px) {
+      #game-container {
+        max-width: 100%;
+        max-height: 100vh;
+        max-height: 100dvh;
+        border-radius: 0;
+      }
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #hud {
+      position: absolute;
+      top: 16px;
+      left: 20px;
+      right: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .badge {
+      background: #ffffff;
+      color: #d81b60;
+      border: 3px solid #d81b60;
+      padding: 6px 16px;
+      border-radius: 50px;
+      font-weight: bold;
+      font-size: 18px;
+      box-shadow: 0 4px 0 #d81b60;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(255, 214, 235, 0.88);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 24px;
+      z-index: 20;
+    }
+    #overlay h1 {
+      color: #d81b60;
+      font-size: 32px;
+      margin-bottom: 10px;
+      text-shadow: 2px 2px 0 #ffeb3b;
+    }
+    #overlay p {
+      color: #880e4f;
+      font-size: 16px;
+      margin-bottom: 24px;
+      line-height: 1.5;
+      font-weight: 600;
+    }
+    #start-btn {
+      background: #ffeb3b;
+      color: #d81b60;
+      border: 4px solid #d81b60;
+      padding: 14px 40px;
+      font-size: 22px;
+      font-weight: 900;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 6px 0 #d81b60;
+      transition: transform 0.1s;
+    }
+    #start-btn:active {
+      transform: translateY(4px);
+      box-shadow: 0 2px 0 #d81b60;
+    }
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+
+<div id="game-container">
+  <div id="hud">
+    <div class="badge">النقاط: <span id="score">0</span></div>
+    <div class="badge">الأعلى: <span id="best-score">0</span></div>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="overlay">
+    <h1 id="overlay-title">اقفز واجمع المكافآت!</h1>
+    <p id="overlay-desc">حرّك يميناً ويساراً باللمس أو الأسهم للقفز فوق المنصات وجمع النجوم والشوكولاتة</p>
+    <button id="start-btn">ابدأ اللعب</button>
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const container = document.getElementById('game-container');
+  const scoreEl = document.getElementById('score');
+  const bestScoreEl = document.getElementById('best-score');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlay-title');
+  const overlayDesc = document.getElementById('overlay-desc');
+  const startBtn = document.getElementById('start-btn');
+
+
+  // بديل للمتصفحات القديمة التي لا تدعم roundRect
+  if (!ctx.roundRect) {
+    ctx.roundRect = function (x, y, w, h) {
+      this.rect(x, y, w, h);
+    };
+  }
+
+  let width, height;
+  function resize() {
+    width = container.clientWidth;
+    height = container.clientHeight;
+    canvas.width = width;
+    canvas.height = height;
+    if (!gameRunningRef()) redrawIdle();
+  }
+
+  let gameRunning = false;
+  let score = 0;
+
+  // التخزين قد يكون ممنوعاً في وضع الخصوصية
+  let bestScore = 0;
+  try {
+    bestScore = Number(localStorage.getItem('cookizawy_best')) || 0;
+  } catch (e) {}
+  bestScoreEl.textContent = bestScore;
+
+  // إعدادات اللاعب (شخصية الكوكيز)
+  const player = {
+    x: 0,
+    y: 0,
+    radius: 30,
+    vx: 0,
+    vy: 0,
+    speed: 6.5,
+    jumpForce: -13.5,
+    gravity: 0.42,
+    facingRight: true
+  };
+
+  let platforms = [];
+  let particles = [];
+  const platformHeight = 16;
+
+  // الصعوبة: من 0 (سهل) إلى 1 (أصعب) حسب النقاط
+  function difficulty() {
+    return Math.min(score / 600, 1);
+  }
+
+  function makePlatform(y) {
+    const d = difficulty();
+    const w = 88 - 24 * d;
+    const moving = Math.random() < d * 0.5;
+    return {
+      x: Math.random() * (width - w - 20) + 10,
+      y,
+      w,
+      h: platformHeight,
+      vx: moving ? (Math.random() < 0.5 ? -1 : 1) * (1 + 1.5 * d) : 0,
+      reward: Math.random() > 0.5 ? 'star' : 'choco',
+      collected: false
+    };
+  }
+
+  // التحكم
+  const keys = { left: false, right: false };
+  let targetX = null;
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      keys.left = true;
+      targetX = null;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      keys.right = true;
+      targetX = null;
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+  });
+
+  function handlePointer(clientX) {
+    if (!gameRunning) return;
+    const rect = canvas.getBoundingClientRect();
+    targetX = clientX - rect.left;
+  }
+
+  function releasePointer() {
+    targetX = null;
+  }
+
+  canvas.addEventListener('touchstart', (e) => {
+    handlePointer(e.touches[0].clientX);
+  }, { passive: true });
+
+  canvas.addEventListener('touchmove', (e) => {
+    handlePointer(e.touches[0].clientX);
+  }, { passive: true });
+
+  canvas.addEventListener('touchend', releasePointer);
+  canvas.addEventListener('touchcancel', releasePointer);
+
+  canvas.addEventListener('mousemove', (e) => {
+    if (e.buttons === 1) handlePointer(e.clientX);
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    handlePointer(e.clientX);
+  });
+
+  window.addEventListener('mouseup', releasePointer);
+
+  // رسم شخصية الكوكيز المطابقة للوجو بدون نص
+  function drawCookieCharacter(x, y, r) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    // 1. القطرات الصفراء الثلاث أعلى اليسار
+    const drops = [
+      { dx: -r * 1.15, dy: -r * 0.55, rot: -0.9, rx: r * 0.28, ry: r * 0.14 },
+      { dx: -r * 0.92, dy: -r * 0.95, rot: -0.55, rx: r * 0.30, ry: r * 0.15 },
+      { dx: -r * 0.55, dy: -r * 1.22, rot: -0.2, rx: r * 0.28, ry: r * 0.14 }
+    ];
+    drops.forEach(d => {
+      ctx.save();
+      ctx.translate(d.dx, d.dy);
+      ctx.rotate(d.rot);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, d.rx, d.ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffeb3b';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#d81b60';
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // 2. جسم الكوكيز الدائري مع القَضمة أعلى اليمين
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -0.15, Math.PI * 1.65);
+    // قوس القَضمة
+    ctx.arc(r * 0.55, -r * 0.78, r * 0.28, Math.PI * 0.95, Math.PI * 0.15, true);
+    ctx.arc(r * 0.85, -r * 0.42, r * 0.26, Math.PI * 1.2, Math.PI * 0.45, true);
+    ctx.closePath();
+    ctx.fillStyle = '#ffb6d9';
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#d81b60';
+    ctx.stroke();
+
+    // 3. رقائق الشوكولاتة الفوشيا
+    const chips = [
+      { cx: -r * 0.25, cy: -r * 0.75, rx: r * 0.16, ry: r * 0.08, rot: -0.2 },
+      { cx: -r * 0.68, cy: 0.05 * r, rx: r * 0.16, ry: r * 0.09, rot: -0.7 },
+      { cx: r * 0.68, cy: 0.05 * r, rx: r * 0.16, ry: r * 0.09, rot: -0.6 },
+      { cx: -r * 0.35, cy: r * 0.65, rx: r * 0.16, ry: r * 0.10, rot: 0.2 },
+      { cx: r * 0.38, cy: r * 0.65, rx: r * 0.16, ry: r * 0.10, rot: -0.3 }
+    ];
+    ctx.fillStyle = '#d81b60';
+    chips.forEach(c => {
+      ctx.save();
+      ctx.translate(c.cx, c.cy);
+      ctx.rotate(c.rot);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, c.rx, c.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // 4. الخدود الوردية
+    ctx.fillStyle = '#ff69b4';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.48, r * 0.28, r * 0.18, r * 0.10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(r * 0.48, r * 0.28, r * 0.18, r * 0.10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. العيون الكرتونية الكبيرة (أسلوب Retro)
+    const eyeOffset = player.facingRight ? r * 0.06 : -r * 0.06;
+    [-r * 0.24, r * 0.24].forEach((ex, idx) => {
+      // بياض العين
+      ctx.beginPath();
+      ctx.ellipse(ex, -r * 0.12, r * 0.18, r * 0.28, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#d81b60';
+      ctx.stroke();
+
+      // بؤبؤ العين الفوشيا مع مثلث الإضاءة الكرتوني
+      const px = ex + eyeOffset;
+      const py = -r * 0.10;
+      ctx.beginPath();
+      ctx.ellipse(px, py, r * 0.11, r * 0.19, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#d81b60';
+      ctx.fill();
+
+      // مثلث الإضاءة الأبيض داخل البؤبؤ
+      ctx.beginPath();
+      ctx.moveTo(px - r * 0.02, py);
+      ctx.lineTo(px - r * 0.12, py - r * 0.08);
+      ctx.lineTo(px - r * 0.12, py + r * 0.08);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      // الرموش
+      ctx.beginPath();
+      const lashDir = idx === 0 ? -1 : 1;
+      ctx.moveTo(ex + lashDir * r * 0.15, -r * 0.22);
+      ctx.lineTo(ex + lashDir * r * 0.26, -r * 0.30);
+      ctx.strokeStyle = '#d81b60';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // الحواجب
+      ctx.beginPath();
+      ctx.arc(ex, -r * 0.44, r * 0.12, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    });
+
+    // 6. الأنف الصغير والفم السعيد
+    ctx.beginPath();
+    ctx.arc(0, r * 0.16, r * 0.06, Math.PI * 0.3, Math.PI * 1.6);
+    ctx.strokeStyle = '#d81b60';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // الفم المفتوح المبتسم
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.18, r * 0.32);
+    ctx.quadraticCurveTo(0, r * 0.26, r * 0.18, r * 0.32);
+    ctx.quadraticCurveTo(r * 0.12, r * 0.68, -r * 0.04, r * 0.66);
+    ctx.quadraticCurveTo(-r * 0.18, r * 0.62, -r * 0.18, r * 0.32);
+    ctx.fillStyle = '#ff69b4';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#d81b60';
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // رسم نجمة مكافأة
+  function drawStar(x, y, r) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const angle = (i * Math.PI) / 2;
+      ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+      const midAngle = angle + Math.PI / 4;
+      ctx.lineTo(Math.cos(midAngle) * (r * 0.38), Math.sin(midAngle) * (r * 0.38));
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#ffeb3b';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#d81b60';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // رسم قطعة شوكولاتة مكافأة
+  function drawChocolate(x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.15);
+    const w = 22;
+    const h = 16;
+    ctx.fillStyle = '#5d2906';
+    ctx.strokeStyle = '#361500';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2, w, h, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // تقسيمات الشوكولاتة
+    ctx.beginPath();
+    ctx.moveTo(0, -h / 2);
+    ctx.lineTo(0, h / 2);
+    ctx.moveTo(-w / 2, 0);
+    ctx.lineTo(w / 2, 0);
+    ctx.strokeStyle = '#8d491c';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function createParticles(x, y, color) {
+    for (let i = 0; i < 8; i++) {
+      particles.push({
+        x,
+        y,
+        vx: (Math.random() - 0.5) * 6,
+        vy: (Math.random() - 0.5) * 6,
+        life: 1,
+        color
+      });
+    }
+  }
+
+  function collect(p) {
+    if (!p.reward || p.collected) return;
+    p.collected = true;
+    score += p.reward === 'star' ? 15 : 10;
+    scoreEl.textContent = score;
+    createParticles(p.x + p.w / 2, p.y - 18, p.reward === 'star' ? '#ffeb3b' : '#5d2906');
+  }
+
+  function initGame() {
+    score = 0;
+    scoreEl.textContent = score;
+    platforms = [];
+    particles = [];
+    keys.left = keys.right = false;
+    targetX = null;
+
+    player.x = width / 2;
+    player.y = height - 130;
+    player.vx = 0;
+    player.vy = player.jumpForce;
+
+    // منصة البداية تحت اللاعب مباشرة
+    const first = makePlatform(height - 70);
+    first.x = width / 2 - first.w / 2;
+    first.reward = null;
+    platforms.push(first);
+
+    const count = 8;
+    const gap = height / count;
+    for (let i = 1; i < count; i++) {
+      platforms.push(makePlatform(height - 70 - i * gap));
+    }
+  }
+
+  // خطوة واحدة = 1/60 من الثانية
+  function update() {
+    // حركة المنصات المتحركة
+    platforms.forEach(p => {
+      if (!p.vx) return;
+      p.x += p.vx;
+      if (p.x < 0 || p.x + p.w > width) {
+        p.vx *= -1;
+        p.x = Math.max(0, Math.min(p.x, width - p.w));
+      }
+    });
+
+    // حركة اللاعب الأفقية
+    if (keys.left) {
+      player.vx = -player.speed;
+      player.facingRight = false;
+    } else if (keys.right) {
+      player.vx = player.speed;
+      player.facingRight = true;
+    } else if (targetX !== null) {
+      const diff = targetX - player.x;
+      if (Math.abs(diff) > 5) {
+        player.vx = Math.sign(diff) * Math.min(Math.abs(diff) * 0.18, player.speed * 1.3);
+        player.facingRight = diff > 0;
+      } else {
+        player.vx = 0;
+      }
+    } else {
+      player.vx *= 0.85;
+    }
+
+    player.x += player.vx;
+
+    // الالتفاف من حواف الشاشة
+    if (player.x < -player.radius) player.x = width + player.radius;
+    if (player.x > width + player.radius) player.x = -player.radius;
+
+    // الجاذبية والحركة الرأسية
+    player.vy += player.gravity;
+    player.y += player.vy;
+
+    // تحريك الكاميرا للأعلى عند صعود اللاعب
+    if (player.y < height * 0.42 && player.vy < 0) {
+      const dy = -player.vy;
+      player.y += dy;
+      platforms.forEach(p => {
+        p.y += dy;
+      });
+      particles.forEach(pt => {
+        pt.y += dy;
+      });
+    }
+
+    // الاصطدام بالمنصات وجمع المكافآت
+    platforms.forEach(p => {
+      if (Math.hypot(player.x - (p.x + p.w / 2), player.y - (p.y - 18)) < player.radius + 18) {
+        collect(p);
+      }
+
+      if (
+        player.vy > 0 &&
+        player.x + player.radius * 0.6 > p.x &&
+        player.x - player.radius * 0.6 < p.x + p.w &&
+        player.y + player.radius >= p.y &&
+        player.y + player.radius <= p.y + p.h + player.vy
+      ) {
+        player.vy = player.jumpForce;
+        collect(p);
+      }
+    });
+
+    // إعادة تدوير المنصات: المسافة تكبر مع الصعوبة
+    const baseGap = height / 8;
+    const gap = baseGap + Math.max(0, 140 - baseGap) * difficulty();
+    platforms.forEach((p, i) => {
+      if (p.y > height) {
+        const highest = Math.min(...platforms.map(q => q.y));
+        platforms[i] = makePlatform(highest - gap);
+      }
+    });
+
+    // تحديث الجزيئات
+    particles.forEach(pt => {
+      pt.x += pt.vx;
+      pt.y += pt.vy;
+      pt.life -= 0.04;
+    });
+    particles = particles.filter(pt => pt.life > 0);
+
+    // انتهاء اللعبة عند السقوط أسفل الشاشة
+    if (player.y - player.radius > height) {
+      gameOver();
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, width, height);
+
+    // رسم المنصات والمكافآت
+    platforms.forEach(p => {
+      // المنصة
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#d81b60';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y, p.w, p.h, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // شريط تزييني: أصفر للمنصة المتحركة
+      ctx.fillStyle = p.vx ? '#ffeb3b' : '#ff80ab';
+      ctx.beginPath();
+      ctx.roundRect(p.x + 4, p.y + 3, p.w - 8, 5, 4);
+      ctx.fill();
+
+      // المكافأة فوق المنصة
+      if (p.reward && !p.collected) {
+        const floatY = Math.sin(Date.now() * 0.006) * 3;
+        if (p.reward === 'star') {
+          drawStar(p.x + p.w / 2, p.y - 18 + floatY, 13);
+        } else {
+          drawChocolate(p.x + p.w / 2, p.y - 16 + floatY);
+        }
+      }
+    });
+
+    // رسم الجزيئات
+    particles.forEach(pt => {
+      ctx.save();
+      ctx.globalAlpha = pt.life;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // رسم شخصية الكوكيز
+    drawCookieCharacter(player.x, player.y, player.radius);
+  }
+
+  // سرعة ثابتة على كل الشاشات (60Hz أو 120Hz)
+  const STEP = 1000 / 60;
+  let lastTime = null;
+  let pending = 0;
+
+  function loop(time) {
+    if (lastTime === null) lastTime = time;
+    // الحد الأقصى يمنع القفز المفاجئ بعد الرجوع للتبويب
+    pending += Math.min(time - lastTime, 100);
+    lastTime = time;
+
+    while (pending >= STEP && gameRunning) {
+      update();
+      pending -= STEP;
+    }
+    draw();
+    if (gameRunning) {
+      requestAnimationFrame(loop);
+    }
+  }
+
+  function gameOver() {
+    gameRunning = false;
+    if (score > bestScore) {
+      bestScore = score;
+      bestScoreEl.textContent = bestScore;
+      try {
+        localStorage.setItem('cookizawy_best', bestScore);
+      } catch (e) {}
+    }
+    overlayTitle.textContent = 'انتهت اللعبة!';
+    overlayDesc.textContent = `لقد جمعت ${score} نقطة! هل تريد المحاولة مرة أخرى؟`;
+    startBtn.textContent = 'العب مجدداً';
+    overlay.classList.remove('hidden');
+  }
+
+  startBtn.addEventListener('click', () => {
+    if (gameRunning) return;
+    overlay.classList.add('hidden');
+    initGame();
+    gameRunning = true;
+    lastTime = null;
+    pending = 0;
+    requestAnimationFrame(loop);
+  });
+
+  function gameRunningRef() {
+    return gameRunning;
+  }
+
+  // مشهد مبدئي خلف شاشة البداية
+  function redrawIdle() {
+    initGame();
+    draw();
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+</script>
+</body>
+</html>
